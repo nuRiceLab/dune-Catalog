@@ -9,6 +9,8 @@ issuer "dune", role "default":
   POST /v1/auth/oidc-dune/oidc/poll       -> pending: {errors:[authorization_pending]}
                                              done:    {auth:{client_token, metadata:{credkey}}}
   GET  /v1/auth/token/lookup-self         -> {data:{ttl}}
+  POST /v1/secret/oauth/creds/dune/<credkey>:default
+                                          <- {server, refresh_token}
   GET  /v1/secret/oauth/creds/dune/<credkey>:default?minimum_seconds=N
                                           -> {data:{access_token}}   (the Rucio token)
 
@@ -17,9 +19,12 @@ code — it POLLS. The long-lived vault token is the user's credential: store it
 server-side (see token_store.py) and mint short-lived access tokens per request.
 """
 
+import logging
 import secrets
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 class HTVaultError(Exception):
@@ -97,9 +102,32 @@ class HTVaultClient:
         token = auth.get("client_token")
         if not token:
             raise HTVaultError("no client_token in poll response")
+        try:
+            metadata = auth.get("metadata") or {}
+            credkey = metadata.get("credkey")
+            refresh_token = metadata.get("oauth2_refresh_token")
+            if not isinstance(credkey, str) or not credkey:
+                raise HTVaultError("no credkey in poll response")
+            if not isinstance(refresh_token, str) or not refresh_token:
+                raise HTVaultError("no oauth2_refresh_token in poll response")
+
+            # Match htgettoken: register the refresh token before requesting access tokens.
+            path = "secret/oauth/creds/%s/%s:%s" % (self.issuer, credkey, self.role)
+            stored = self._http.post(
+                self._url(path), headers={"X-Vault-Token": token},
+                json={"server": self.issuer, "refresh_token": refresh_token},
+            )
+            stored.raise_for_status()
+        except Exception:
+            try:
+                self.revoke_token(token)
+            except Exception as error:
+                logger.warning("Failed FNAL login token revocation could not be confirmed (%s)",
+                               type(error).__name__)
+            raise
         return {
             "vault_token": token,
-            "credkey": (auth.get("metadata") or {}).get("credkey"),
+            "credkey": credkey,
             "lease_duration": auth.get("lease_duration"),
         }
 
