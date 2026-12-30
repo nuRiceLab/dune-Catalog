@@ -123,7 +123,7 @@ function sanitizeMQLQuery(query: string): string {
   
   // Remove potentially harmful characters while preserving MQL syntax
   sanitized = sanitized
-    .replace(/['"\\]/g, '') // Remove quotes and backslashes for safety
+    .replace(/['"]/g, '') // Remove quotes for safety (backslashes are kept for regex searches)
     .replace(/\/\*/g, '') // Remove block comment starts
     .replace(/\*\//g, '') // Remove block comment ends
     .replace(/[<>]/g, '') // Remove HTML tags
@@ -450,3 +450,4 @@ export async function getRunConditions(run: number, folder?: string, signal?: Ab
     throw error;
   }
 }
+

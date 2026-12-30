@@ -112,7 +112,9 @@ class MetaCatAPI:
         Get datasets matching the given query parameters
 
         Args:
-            query_text (str): The text to search for in the dataset names
+            query_text (str): The text to search for in the dataset names.
+                '*' is a wildcard; text containing any of ^ $ \\ | + ? ( ) [ ] { }
+                is treated as a regular expression (e.g. ^PDSPProd4a)
             category (str): The category to search in
             tab (str): The tab to search in
             official_only (bool): Whether to only search for official datasets
@@ -149,11 +151,24 @@ class MetaCatAPI:
 
                 having_conditions = []
                 # Add search condition if query_text is provided
-                if query_text:
+                if query_text and re.search(r"[\^$\\|+?()\[\]{}]", query_text):
+                    # These characters don't occur in dataset names, so the
+                    # text is a regular expression (e.g. ^PDSPProd4a).
+                    # MQL string constants cannot contain quotes.
+                    if "'" in query_text or '"' in query_text:
+                        raise ValueError("Regular expressions cannot contain quotes")
+                    try:
+                        re.compile(query_text)
+                    except re.error as e:
+                        raise ValueError(f"Invalid regular expression: {e}")
+                    # ~* already ignores case
+                    having_conditions.append(f"name ~* '{query_text}'")
+                elif query_text:
                     # Escape the query text for regex use, but let '*' act as
                     # a wildcard (e.g. atmos*reco2*official -> atmos.*reco2.*official)
+                    # '.*' means the same as '*'
                     sanitized = query_text.replace("'", "\\'")
-                    escaped_query = ".*".join(re.escape(part) for part in sanitized.split("*"))
+                    escaped_query = ".*".join(re.escape(part) for part in re.split(r"\.?\*", sanitized))
                     # Add the search condition to the list of conditions
                     having_conditions.append(f"name ~* '(?i){escaped_query}'")
 
@@ -441,3 +456,4 @@ class MetaCatAPI:
         except Exception as e:
             logger.error(f"Failed to get username from token auth_info: {str(e)}")
             return ""
+
